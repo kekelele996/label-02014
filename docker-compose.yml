@@ -1,0 +1,71 @@
+services:
+  mysql:
+    image: docker.m.daocloud.io/library/mysql:8.0
+    container_name: depression-mysql
+    environment:
+      MYSQL_ROOT_PASSWORD: root123
+      MYSQL_DATABASE: depression_system
+      MYSQL_USER: depression
+      MYSQL_PASSWORD: depression123
+    volumes:
+      - mysql_data:/var/lib/mysql
+    networks:
+      - depression-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: depression-backend
+    environment:
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/depression_system?useSSL=false&allowPublicKeyRetrieval=true&serverTimezone=Asia/Shanghai
+      SPRING_DATASOURCE_USERNAME: depression
+      SPRING_DATASOURCE_PASSWORD: depression123
+    depends_on:
+      mysql:
+        condition: service_healthy
+    networks:
+      - depression-network
+    restart: unless-stopped
+    volumes:
+      - backend_logs:/app/logs
+
+  frontend-admin:
+    build:
+      context: ./frontend-admin
+      dockerfile: Dockerfile
+    container_name: depression-frontend-admin
+    ports:
+      - "8081:80"
+    depends_on:
+      - backend
+    networks:
+      - depression-network
+    restart: unless-stopped
+
+  frontend-user:
+    build:
+      context: ./frontend-user
+      dockerfile: Dockerfile
+    container_name: depression-frontend-user
+    ports:
+      - "8082:80"
+    depends_on:
+      - backend
+    networks:
+      - depression-network
+    restart: unless-stopped
+
+networks:
+  depression-network:
+    driver: bridge
+
+volumes:
+  mysql_data:
+  backend_logs:
