@@ -1,0 +1,31 @@
+抑郁症诊疗系统代码理解分析报告
+
+一、后端用户认证流程协作机制
+
+1. UserController作为入口层，对外暴露注册、登录、获取用户信息三个核心接口。登录接口接收用户名密码后调用UserService进行身份校验，校验通过后调用JwtUtil生成token，最后包装成统一响应格式返回。注册接口调用UserService完成密码加密和用户入库。
+
+2. UserService作为业务层，负责核心业务逻辑。注册时使用BCryptPasswordEncoder对密码进行加密存储，同时校验用户名唯一性。登录时从数据库查询用户，通过PasswordEncoder的matches方法比对密码，同时校验账号状态。密码校验完全在服务层完成，不暴露任何细节。
+
+3. SecurityConfig负责全局安全配置。采用无状态会话机制，配置了CORS跨域支持，定义了接口访问权限规则：登录注册和问卷查询接口公开，管理员接口需要ADMIN角色，其他用户接口均需要认证。同时将JwtAuthFilter添加到UsernamePasswordAuthenticationFilter之前执行。
+
+4. JwtUtil负责token的生成与验证。使用JJWT 0.11.x新API，采用HMAC-SHA算法，密钥可配置。生成token时将用户ID、用户名、角色作为claims存入，有效期24小时。验证时解析token并检查签名和有效期。
+
+5. JwtAuthFilter作为认证拦截器，从请求头Authorization中提取Bearer token，调用JwtUtil验证token有效性。验证通过后从token中取出用户ID和角色，构建Spring Security认证对象存入SecurityContext。后续接口可直接从Authentication中获取当前用户ID。
+
+二、抑郁测评业务流程协作机制
+
+1. 前端Questionnaire.vue采用Vue 3 Composition API实现。通过ref管理问卷数据、题目列表、答题进度和用户答案，通过computed计算当前题目和完成进度。用户选择答案时更新answers对象，提交前校验所有问题是否完成。完成校验后调用后端submit接口，传入问卷ID和用户答案Map。
+
+2. DiagnosisController作为测评接口入口。submit接口需要用户认证，从Authentication中获取当前用户ID，然后调用DiagnosisService处理测评数据。查询问卷列表和详情是公开接口，查询历史记录需要认证且只能查看当前用户的记录。
+
+3. DiagnosisService负责测评核心逻辑。首先验证问卷存在，然后将用户答案与问卷配置的题目分值进行匹配计算总分。总分计算完成后根据阈值判断抑郁等级：0-4分为无抑郁，5-9分为轻度，10-14分为中度，15分以上为重度。根据不同等级生成对应的个性化诊断建议。最后将完整记录入库保存。
+
+三、认证与测评模块关联机制
+
+1. 权限配置关联：SecurityConfig中配置/api/diagnosis/submit和records接口需要authenticated，用户访问这些接口时必须携带有效的JWT token，否则直接被拦截返回，确保只有登录用户才能进行测评提交和查看历史记录。
+
+2. 身份上下文关联：JwtAuthFilter验证token后将用户ID存入SecurityContext，DiagnosisController中通过Authentication.getPrincipal()直接获取当前用户ID，传入业务层。用户ID完全从认证上下文获取，不由前端传递，防止越权访问。
+
+3. 数据隔离关联：DiagnosisService中查询历史记录时使用userId作为查询条件，用户只能查看自己提交的记录。保存记录时将userId与测评结果绑定，实现用户级数据隔离。整个流程中用户身份与业务数据深度绑定。
+
+4. 技术栈特性应用：Spring Boot 3的Security配置使用Lambda DSL替代传统链式调用，过滤器基于OncePerRequestFilter确保单次请求只执行一次认证。Vue 3的Composition API使问卷组件状态管理更加清晰，响应式数据更新流畅。
